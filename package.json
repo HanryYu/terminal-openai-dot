@@ -1,0 +1,41 @@
+{
+  "name": "terminal-openai-dot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent terminal client for OpenAI Dot conversations",
+  "bin": {
+    "openai-dot": "./dot"
+  },
+  "scripts": {
+    "start": "tsx src/cli.tsx",
+    "demo": "tsx src/cli.tsx --demo",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ink": "^6.5.1",
+    "ink-text-input": "^6.0.0",
+    "react": "^19.2.0",
+    "string-width": "^9.0.0",
+    "tsx": "^4.20.0",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/ws": "^8.18.2",
+    "ink-testing-library": "^4.0.0",
+    "typescript": "^5.9.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HanryYu/terminal-openai-dot.git"
+  },
+  "homepage": "https://github.com/HanryYu/terminal-openai-dot#readme",
+  "bugs": {
+    "url": "https://github.com/HanryYu/terminal-openai-dot/issues"
+  }
+}

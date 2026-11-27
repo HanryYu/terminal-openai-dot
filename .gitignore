@@ -1,0 +1,15 @@
+node_modules/
+research/
+scripts/*
+!scripts/check-cloud-reconnect.ts
+!scripts/check-tui-lifecycle.py
+!scripts/preview-message-boundaries.ts
+!scripts/capture-tui-frame.mjs
+!scripts/pty-screen-html.py
+*.log
+.DS_Store
+.env
+.env.*
+
+.dot-target.json
+.dot-tui.json
