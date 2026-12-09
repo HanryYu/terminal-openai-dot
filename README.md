@@ -18,7 +18,7 @@ A lightweight terminal client (`openai-dot`) for OpenAI Dot cloud conversations.
 
 Requires macOS or Linux, **Node.js >= 22**, and the official **`codex` CLI** for ChatGPT authentication.
 
-### Install Script
+### Install Script (`curl`)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HanryYu/terminal-openai-dot/main/install.sh | bash
@@ -30,18 +30,26 @@ Or run directly from a local clone:
 ./install.sh
 ```
 
+Uninstall (removes `~/.local/bin/openai-dot`, `~/.local/share/terminal-openai-dot`, resume state, and the managed Rex rule):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/HanryYu/terminal-openai-dot/main/uninstall.sh | bash
+```
+
 ### Homebrew
 
 ```sh
 git clone https://github.com/HanryYu/terminal-openai-dot.git
 cd terminal-openai-dot
 brew install --HEAD ./Formula/openai-dot.rb
+openai-dot --setup-rex-resume
 ```
 
-Or install from the formula in this repository:
+Uninstall with Homebrew:
 
 ```sh
-brew install --HEAD ./Formula/openai-dot.rb
+openai-dot --remove-rex-resume
+brew uninstall openai-dot
 ```
 
 ### From Source

@@ -18,7 +18,9 @@ OpenAI Dot 云端主对话的轻量终端客户端（CLI 命令 `openai-dot`）�
 
 环境要求：macOS / Linux、**Node.js >= 22**，以及本机已安装的官方 **`codex` CLI**（用于 ChatGPT 授权）。
 
-### 一键脚本安装
+### 一键脚本安装与卸载（`curl`）
+
+安装（检测到 Rex 时自动配置 `~/.config/rex/init.lua` 并重载）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HanryYu/terminal-openai-dot/main/install.sh | bash
@@ -30,18 +32,28 @@ curl -fsSL https://raw.githubusercontent.com/HanryYu/terminal-openai-dot/main/in
 ./install.sh
 ```
 
-### Homebrew 安装
+卸载（自动清理 `~/.local/bin/openai-dot`、`~/.local/share/terminal-openai-dot`、恢复状态目录及 Rex 受管规则，不会误删本地开发克隆目录）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/HanryYu/terminal-openai-dot/main/uninstall.sh | bash
+```
+
+### Homebrew 安装与卸载
+
+安装：
 
 ```sh
 git clone https://github.com/HanryYu/terminal-openai-dot.git
 cd terminal-openai-dot
 brew install --HEAD ./Formula/openai-dot.rb
+openai-dot --setup-rex-resume
 ```
 
-或直接从本仓库 Formula 安装：
+卸载：
 
 ```sh
-brew install --HEAD ./Formula/openai-dot.rb
+openai-dot --remove-rex-resume
+brew uninstall openai-dot
 ```
 
 ### 源码安装

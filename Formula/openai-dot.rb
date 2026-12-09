@@ -19,6 +19,9 @@ class OpenaiDot < Formula
     <<~EOS
       To enable automatic Rex server reload recovery (chat + side panel), run:
         openai-dot --setup-rex-resume
+
+      Before uninstalling with Homebrew, remove the managed Rex rule:
+        openai-dot --remove-rex-resume && brew uninstall openai-dot
     EOS
   end
 

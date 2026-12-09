@@ -28,6 +28,7 @@ import {
   clearBlockResumeState,
   loadBlockResumeState,
   pruneOldResumeStates,
+  removeRexResumeConfig,
   REX_RESUME_TRUST_SNIPPET,
   resolveResumeProgram,
   RexResumeReporter,
@@ -94,7 +95,7 @@ const rawDemoLang = option('--lang') ?? process.env.DOT_TUI_MOCK_LANG;
 const demoLang: 'en' | 'zh' = rawDemoLang === 'en' ? 'en' : 'zh';
 if (args.includes('--help')) {
   console.log(
-    'openai-dot [--dot URL] [--demo [--mock] [--lang en|zh]] [--local] [--binary PATH] [--no-rex-panel] [--service NAME] [--resume THREAD_ID] [--setup-rex-resume] [--rex-resume-rule]\n\nopenai-dot --demo                   Offline interaction preview\nopenai-dot --demo --mock            Offline preview preloaded with mock Markdown and panel data (zh)\nopenai-dot --demo --mock --lang en  Offline preview with English mock Markdown and panel data\nopenai-dot --setup-rex-resume       Configure Rex init.lua trust rule and reload Rex for auto-recovery\nopenai-dot --rex-resume-rule        Print Rex init.lua trust rule for automatic server reload recovery\nopenai-dot                          Open your cloud Dot main conversation\n\nRex opens a native 2:1 chat/workspace split. --no-rex-panel uses the embedded keyboard panel.\n/help in the composer lists commands. /settings opens interactive TUI settings. Credentials stay with the app-server.',
+    'openai-dot [--dot URL] [--demo [--mock] [--lang en|zh]] [--local] [--binary PATH] [--no-rex-panel] [--service NAME] [--resume THREAD_ID] [--setup-rex-resume] [--remove-rex-resume] [--rex-resume-rule]\n\nopenai-dot --demo                   Offline interaction preview\nopenai-dot --demo --mock            Offline preview preloaded with mock Markdown and panel data (zh)\nopenai-dot --demo --mock --lang en  Offline preview with English mock Markdown and panel data\nopenai-dot --setup-rex-resume       Configure Rex init.lua trust rule and reload Rex for auto-recovery\nopenai-dot --remove-rex-resume      Remove the managed Rex init.lua trust rule and reload Rex\nopenai-dot --rex-resume-rule        Print Rex init.lua trust rule for automatic server reload recovery\nopenai-dot                          Open your cloud Dot main conversation\n\nRex opens a native 2:1 chat/workspace split. --no-rex-panel uses the embedded keyboard panel.\n/help in the composer lists commands. /settings opens interactive TUI settings. Credentials stay with the app-server.',
   );
   process.exit(0);
 }
@@ -115,6 +116,18 @@ if (args.includes('--setup-rex-resume')) {
               ? 'Existing custom Rex resume rule found in'
               : 'Rex resume rule already up to date in';
       console.log(`${action} ${result.configPath}${result.reloaded ? ' (Rex config reloaded)' : ''}`);
+    }
+    process.exit(0);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}
+if (args.includes('--remove-rex-resume')) {
+  try {
+    const result = removeRexResumeConfig();
+    if (result.status === 'removed') {
+      console.log(`Removed Rex resume rule from ${result.configPath}${result.reloaded ? ' (Rex config reloaded)' : ''}`);
     }
     process.exit(0);
   } catch (error) {

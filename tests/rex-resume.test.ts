@@ -10,6 +10,7 @@ import {
   loadBlockResumeState,
   markParentPanelClosed,
   pruneOldResumeStates,
+  removeRexResumeConfig,
   REX_RESUME_BEGIN_MARKER,
   REX_RESUME_END_MARKER,
   RexResumeReporter,
@@ -243,6 +244,55 @@ test('setupRexResumeConfig installs, updates idempotently, preserves custom rule
     });
     assert.equal(existing.status, 'existing');
     assert.equal(readFileSync(configPath, 'utf8'), manual);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('removeRexResumeConfig removes only managed block, keeps surrounding config, and rolls back on failure', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dot-rex-remove-test-'));
+  try {
+    const configPath = join(dir, 'rex', 'init.lua');
+
+    // Absent file returns not_found.
+    assert.equal(removeRexResumeConfig({env: {}, configPath, hasRexBinary: false}).status, 'not_found');
+
+    // Install into existing user config, then remove cleanly.
+    setupRexResumeConfig({env: {}, configPath, hasRexBinary: false});
+    const withSurrounding = `-- top\n\n${readFileSync(configPath, 'utf8')}\n-- bottom\n`;
+    writeFileSync(configPath, withSurrounding, 'utf8');
+
+    const rexCalls: string[][] = [];
+    const removed = removeRexResumeConfig({
+      env: {},
+      configPath,
+      hasRexBinary: true,
+      runRex: args => { rexCalls.push(args); },
+    });
+    assert.equal(removed.status, 'removed');
+    assert.equal(removed.reloaded, true);
+    assert.deepEqual(rexCalls, [['config', 'check'], ['config', 'reload']]);
+    assert.equal(readFileSync(configPath, 'utf8'), '-- top\n\n-- bottom\n');
+
+    // Second removal is a no-op.
+    assert.equal(removeRexResumeConfig({env: {}, configPath, hasRexBinary: false}).status, 'not_found');
+
+    // Rolls back if rex config check fails.
+    setupRexResumeConfig({env: {}, configPath, hasRexBinary: false});
+    const beforeFail = readFileSync(configPath, 'utf8');
+    assert.throws(
+      () =>
+        removeRexResumeConfig({
+          env: {},
+          configPath,
+          hasRexBinary: true,
+          runRex: args => {
+            if (args[1] === 'check') throw Error('broken');
+          },
+        }),
+      /rolled back/,
+    );
+    assert.equal(readFileSync(configPath, 'utf8'), beforeFail);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

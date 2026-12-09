@@ -467,3 +467,71 @@ export function setupRexResumeConfig(options: {
 
   return {status, configPath, reloaded: false};
 }
+
+export type RemoveRexResumeResult = {
+  status: 'removed' | 'not_found';
+  configPath: string;
+  reloaded: boolean;
+};
+
+/**
+ * Idempotently removes only the managed openai-dot resume block from Rex's
+ * init.lua, validates with `rex config check` (rolling back on error), and
+ * reloads a running Rex server when available.
+ */
+export function removeRexResumeConfig(options: {
+  env?: NodeJS.ProcessEnv;
+  configPath?: string;
+  runRex?: SyncRunner;
+  hasRexBinary?: boolean;
+} = {}): RemoveRexResumeResult {
+  const env = options.env ?? process.env;
+  const configPath = options.configPath ?? resolveRexConfigPath(env);
+  if (!existsSync(configPath)) {
+    return {status: 'not_found', configPath, reloaded: false};
+  }
+
+  const previous = readFileSync(configPath, 'utf8');
+  const beginIdx = previous.indexOf(REX_RESUME_BEGIN_MARKER);
+  const endIdx = beginIdx >= 0 ? previous.indexOf(REX_RESUME_END_MARKER, beginIdx) : -1;
+  if (beginIdx < 0 || endIdx < beginIdx) {
+    return {status: 'not_found', configPath, reloaded: false};
+  }
+
+  const previousMode = statSync(configPath).mode & 0o777;
+  const before = previous.slice(0, beginIdx).replace(/\n+$/, '');
+  const after = previous.slice(endIdx + REX_RESUME_END_MARKER.length).replace(/^\n+/, '');
+  const next = before && after ? `${before}\n\n${after}` : before ? `${before}\n` : after ? `${after}` : '';
+
+  writeFileSync(configPath, next, {encoding: 'utf8', mode: previousMode});
+  try { chmodSync(configPath, previousMode); } catch { /* Best effort. */ }
+
+  const hasRex = options.hasRexBinary ?? !!findCommandOnPath('rex', env);
+  const runRex = options.runRex ?? defaultSyncRunner;
+  const checkEnv: NodeJS.ProcessEnv = {...env, REX_CONFIG: configPath};
+  delete checkEnv.OSC7577_TOKEN;
+
+  if (hasRex) {
+    try {
+      runRex(['config', 'check'], checkEnv);
+    } catch (error) {
+      try {
+        writeFileSync(configPath, previous, {encoding: 'utf8', mode: previousMode});
+      } catch {
+        // Best-effort rollback.
+      }
+      throw new Error(`Rex config check failed; rolled back ${configPath}`, {cause: error});
+    }
+
+    let reloaded = false;
+    try {
+      runRex(['config', 'reload'], checkEnv);
+      reloaded = true;
+    } catch {
+      // No Rex server running yet.
+    }
+    return {status: 'removed', configPath, reloaded};
+  }
+
+  return {status: 'removed', configPath, reloaded: false};
+}
