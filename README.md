@@ -113,6 +113,8 @@ Chat never captures mouse input: drag to select and use your terminal's normal c
 
 In Rex, startup validates the current pane and opens a native split: chat on the left takes 2/3, workspace on the right takes 1/3. The workspace runs in its own process and supports both keyboard and mouse input. `Ctrl+P` or `Tab` in chat focuses the workspace; there, `Tab`/`Shift+Tab`, arrows or `F1`–`F4` switch tabs, `↑`/`↓` select items, `Enter` toggles details, and `r` refreshes. `Esc` or `Ctrl+P` returns to chat. `Ctrl+B` in chat toggles the right pane; `q` or `Ctrl+C` inside the workspace closes only that pane. Exiting chat closes only the workspace pane it created.
 
+Both the chat pane and the native right workspace pane report [Rex Program Resume (OSC 7577)](https://www.superlogical.com/rex/docs/build/program-resume) so a Rex server restart automatically restores both panes, reattaches panel ownership without duplicating splits, and keeps your active thread and panel tab. `./install.sh` automatically configures `~/.config/rex/init.lua` and reloads Rex when Rex is installed (set `OPENAI_DOT_SKIP_REX_CONFIG=1` to skip); for Homebrew or manual installs, run `openai-dot --setup-rex-resume` (or inspect the rule with `openai-dot --rex-resume-rule`).
+
 Other terminals use the embedded workspace with keyboard interaction. `--no-rex-panel` selects that mode in Rex too. The global mouse toggle has been removed; only the independent Rex workspace enables mouse reporting.
 
 ## Scope & Docs

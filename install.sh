@@ -45,7 +45,7 @@ else
 fi
 
 if [ "$LOCAL_MODE" -eq 1 ]; then
-  if [ ! -f "$TARGET_DIR/node_modules/tsx/dist/cli.mjs" ]; then
+  if [ ! -f "$TARGET_DIR/node_modules/tsx/dist/esm/api/index.mjs" ]; then
     echo "Installing dependencies..."
     npm --prefix "$TARGET_DIR" install --no-audit --no-fund
   fi
@@ -59,6 +59,9 @@ mkdir -p "$BIN_DIR"
 ln -sf "$TARGET_DIR/dot" "$BIN_DIR/openai-dot"
 
 echo "Installed: $BIN_DIR/openai-dot -> $TARGET_DIR/dot"
+if [ "${OPENAI_DOT_SKIP_REX_CONFIG:-0}" != "1" ]; then
+  "$BIN_DIR/openai-dot" --setup-rex-resume --if-rex || echo "Warning: Could not configure Rex resume rule automatically. Run 'openai-dot --setup-rex-resume' later." >&2
+fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *)

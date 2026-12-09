@@ -24,6 +24,17 @@ import {MessageNotifications} from './message-notifications.js';
 import {mergeRoomRows,roomRows,type RoomSenderContext} from './main-history-view.js';
 import {AppServerRpc} from './rpc.js';
 import {RexPanelManager} from './rex-panel.js';
+import {
+  clearBlockResumeState,
+  loadBlockResumeState,
+  pruneOldResumeStates,
+  REX_RESUME_TRUST_SNIPPET,
+  resolveResumeProgram,
+  RexResumeReporter,
+  saveBlockResumeState,
+  setupRexResumeConfig,
+  type MainResumeState,
+} from './rex-resume.js';
 import {selectedDotUrl} from './settings.js';
 import {
   buildPanelRows,
@@ -83,10 +94,37 @@ const rawDemoLang = option('--lang') ?? process.env.DOT_TUI_MOCK_LANG;
 const demoLang: 'en' | 'zh' = rawDemoLang === 'en' ? 'en' : 'zh';
 if (args.includes('--help')) {
   console.log(
-    'openai-dot [--dot URL] [--demo [--mock] [--lang en|zh]] [--local] [--binary PATH] [--no-rex-panel] [--service NAME] [--resume THREAD_ID]\n\nopenai-dot --demo                   Offline interaction preview\nopenai-dot --demo --mock            Offline preview preloaded with mock Markdown and panel data (zh)\nopenai-dot --demo --mock --lang en  Offline preview with English mock Markdown and panel data\nopenai-dot                          Open your cloud Dot main conversation\n\nRex opens a native 2:1 chat/workspace split. --no-rex-panel uses the embedded keyboard panel.\n/help in the composer lists commands. /settings opens interactive TUI settings. Credentials stay with the app-server.',
+    'openai-dot [--dot URL] [--demo [--mock] [--lang en|zh]] [--local] [--binary PATH] [--no-rex-panel] [--service NAME] [--resume THREAD_ID] [--setup-rex-resume] [--rex-resume-rule]\n\nopenai-dot --demo                   Offline interaction preview\nopenai-dot --demo --mock            Offline preview preloaded with mock Markdown and panel data (zh)\nopenai-dot --demo --mock --lang en  Offline preview with English mock Markdown and panel data\nopenai-dot --setup-rex-resume       Configure Rex init.lua trust rule and reload Rex for auto-recovery\nopenai-dot --rex-resume-rule        Print Rex init.lua trust rule for automatic server reload recovery\nopenai-dot                          Open your cloud Dot main conversation\n\nRex opens a native 2:1 chat/workspace split. --no-rex-panel uses the embedded keyboard panel.\n/help in the composer lists commands. /settings opens interactive TUI settings. Credentials stay with the app-server.',
   );
   process.exit(0);
 }
+if (args.includes('--rex-resume-rule')) {
+  process.stdout.write(REX_RESUME_TRUST_SNIPPET);
+  process.exit(0);
+}
+if (args.includes('--setup-rex-resume')) {
+  try {
+    const result = setupRexResumeConfig({ifRexOnly: args.includes('--if-rex')});
+    if (result.status !== 'skipped') {
+      const action =
+        result.status === 'installed'
+          ? 'Configured Rex resume rule in'
+          : result.status === 'updated'
+            ? 'Updated Rex resume rule in'
+            : result.status === 'existing'
+              ? 'Existing custom Rex resume rule found in'
+              : 'Rex resume rule already up to date in';
+      console.log(`${action} ${result.configPath}${result.reloaded ? ' (Rex config reloaded)' : ''}`);
+    }
+    process.exit(0);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}
+const resumeReporter = new RexResumeReporter();
+const resumeProgram = resolveResumeProgram();
+pruneOldResumeStates();
 const localMode = args.includes('--local');
 const rexPanelEnabled = !!process.env.REX_BLOCK && !!process.stdout.isTTY && !localMode && !args.includes('--no-rex-panel');
 const authBackend = demo
@@ -174,10 +212,16 @@ function initialDemoView(): View {
 class DotTuiApp {
   private readonly driver = new TerminalDriver();
   private readonly notifications = new MessageNotifications();
+  private readonly rexBlock = process.env.REX_BLOCK;
+  private readonly restoredState: MainResumeState | undefined = (() => {
+    const saved = loadBlockResumeState(process.env.REX_BLOCK);
+    return saved?.kind === 'main' ? saved : undefined;
+  })();
   private nativePanelMode = rexPanelEnabled;
   private rexPanel: RexPanelManager | null = null;
   private size = this.driver.size();
   private uiConfig: UiConfig = loadUiConfig();
+  private desiredPanelOpen = this.restoredState ? this.restoredState.panelOpen : this.uiConfig.panel !== 'off';
   private view: View = initialDemoView();
   private input = '';
   private inputCursor = 0;
@@ -231,6 +275,34 @@ class DotTuiApp {
   private roomCleanup: (() => void) | null = null;
   private roomSyncRequest: (() => void) | null = null;
 
+  private readonly reportResume = () => {
+    if (!this.alive) return;
+    resumeReporter.report([resumeProgram], process.cwd());
+  };
+
+  private persistResumeState(panelChanged = true): void {
+    if (!this.rexBlock) return;
+    let panelOpen = this.desiredPanelOpen;
+    let panelBlockId = panelOpen ? (this.rexPanel?.paneId ?? this.restoredState?.panelBlockId) : undefined;
+    if (!panelChanged) {
+      const existing = loadBlockResumeState(this.rexBlock);
+      if (existing?.kind === 'main' && !existing.panelOpen && !existing.panelBlockId) {
+        panelOpen = false;
+        panelBlockId = undefined;
+        this.desiredPanelOpen = false;
+      }
+    }
+    saveBlockResumeState({
+      kind: 'main',
+      blockId: this.rexBlock,
+      panelOpen,
+      panelBlockId,
+      threadId: this.view.threadId,
+      isMainThread: this.view.threadId ? this.isMain() : undefined,
+      updatedAt: Date.now(),
+    });
+  }
+
   start(): void {
     this.notifications.setEnabled(this.uiConfig.notifications);
     this.driver.start({
@@ -248,25 +320,41 @@ class DotTuiApp {
         this.reconcileViewport();
       },
     });
+    this.reportResume();
+    this.persistResumeState();
+    process.on('SIGCONT', this.reportResume);
 
-    process.once('SIGINT', () => this.shutdown());
-    process.once('SIGTERM', () => this.shutdown());
+    process.once('SIGINT', () => this.shutdown('user'));
+    process.once('SIGTERM', () => this.shutdown('signal'));
+    process.once('SIGHUP', () => this.shutdown('signal'));
+    if (process.stdin.isTTY) {
+      process.stdin.once('end', () => this.shutdown('signal'));
+      process.stdin.once('close', () => this.shutdown('signal'));
+    }
 
     if (!demo && backend) {
       this.connectBackend();
     } else if (demo && this.nativePanelMode) {
-      void this.setNativePanelVisible(this.uiConfig.panel !== 'off');
+      void this.setNativePanelVisible(this.desiredPanelOpen);
     }
   }
 
   private async setNativePanelVisible(visible: boolean, focus = false): Promise<void> {
     if (!this.nativePanelMode || !this.alive) return;
+    this.desiredPanelOpen = visible;
     this.rexPanel ??= new RexPanelManager({
       dotUrl: selectedDotUrl(args) ?? (cloudRpc?.primary?.primaryTboId ? `https://chatgpt.com/dots/${cloudRpc.primary.primaryTboId}` : undefined),
-      demo, lang: demoLang,
+      demo,
+      lang: demoLang,
+      initialPanelBlock: this.restoredState?.panelOpen ? this.restoredState.panelBlockId : undefined,
+      onPaneChange: paneId => {
+        if (paneId) this.desiredPanelOpen = true;
+        this.persistResumeState();
+      },
     });
     if (!visible) {
       await this.rexPanel.close();
+      this.persistResumeState();
       return;
     }
     const result = await this.rexPanel.open();
@@ -280,6 +368,7 @@ class DotTuiApp {
     } else if (focus) {
       await this.rexPanel.focus();
     }
+    this.persistResumeState();
     this.onStateChanged(true);
   }
 
@@ -339,9 +428,10 @@ class DotTuiApp {
     this.driver.requestRender(true);
   }
 
-  private shutdown(): void {
+  private shutdown(reason: 'user' | 'signal' = 'user'): void {
     if (!this.alive) return;
     this.alive = false;
+    process.off('SIGCONT', this.reportResume);
     if (this.spinnerTimer) clearInterval(this.spinnerTimer);
     if (this.panelTimer) clearInterval(this.panelTimer);
     if (this.toastTimer) clearTimeout(this.toastTimer);
@@ -349,13 +439,22 @@ class DotTuiApp {
     this.roomCleanup?.();
     this.roomCleanup = null;
     this.notifications.acknowledge();
+    if (reason === 'user') {
+      resumeReporter.clear();
+      clearBlockResumeState(this.rexBlock);
+      clearBlockResumeState(this.rexPanel?.paneId);
+    }
     try {
       backend?.close();
     } catch {
       // Ignore close errors during shutdown.
     }
     this.driver.stop();
-    void Promise.resolve(this.rexPanel?.close()).catch(() => {}).finally(() => process.exit(0));
+    if (reason === 'user') {
+      void Promise.resolve(this.rexPanel?.close()).catch(() => {}).finally(() => process.exit(0));
+      return;
+    }
+    process.exit(0);
   }
 
   private isMain(): boolean {
@@ -657,10 +756,22 @@ class DotTuiApp {
         this.ready = true;
         this.account = a.account ? 'Signed in' : 'Sign in required';
         this.startPanelSync();
-        if (this.nativePanelMode) void this.setNativePanelVisible(this.uiConfig.panel !== 'off');
+        if (this.nativePanelMode) void this.setNativePanelVisible(this.desiredPanelOpen);
         this.onStateChanged();
-        const resume = option('--resume') ?? cloudRpc?.primary?.rootThreadId;
-        if (resume) return this.openThread(resume);
+        const explicitResume = option('--resume');
+        const savedThread =
+          !explicitResume && this.restoredState && !this.restoredState.isMainThread
+            ? this.restoredState.threadId
+            : undefined;
+        const resume = explicitResume ?? savedThread ?? cloudRpc?.primary?.rootThreadId;
+        if (resume) {
+          return this.openThread(resume).catch(err => {
+            if (savedThread && cloudRpc?.primary?.rootThreadId && savedThread !== cloudRpc.primary.rootThreadId) {
+              return this.openThread(cloudRpc.primary.rootThreadId);
+            }
+            throw err;
+          });
+        }
       })
       .catch(e => {
         if (!this.alive) return;
@@ -805,6 +916,7 @@ class DotTuiApp {
       this.historyCursor = result.initialTurnsPage?.nextCursor ?? null;
       this.notifications.seed(this.view.rows);
     }
+    this.persistResumeState(false);
     this.onStateChanged(true);
   }
 
@@ -1040,7 +1152,13 @@ class DotTuiApp {
     if (key.ctrl && key.name === 'b') {
       if (this.nativePanelMode) {
         if (!this.rexPanel) void this.setNativePanelVisible(true);
-        else void this.rexPanel.toggle().then(result => { if (!result.opened) this.driver.requestRender(); });
+        else {
+          void this.rexPanel.toggle().then(result => {
+            this.desiredPanelOpen = result.opened;
+            this.persistResumeState();
+            if (!result.opened) this.driver.requestRender();
+          });
+        }
         return;
       }
       if (this.panelData) {
@@ -1341,7 +1459,12 @@ class DotTuiApp {
         if (value === 'off') { this.setPanelVisibility('off'); return true; }
         if (!value) {
           if (!this.rexPanel) void this.setNativePanelVisible(true);
-          else void this.rexPanel.toggle();
+          else {
+            void this.rexPanel.toggle().then(result => {
+              this.desiredPanelOpen = result.opened;
+              this.persistResumeState();
+            });
+          }
           return true;
         }
         if (value === 'on' || value === 'auto') { this.setPanelVisibility(value); return true; }
@@ -1606,6 +1729,7 @@ class DotTuiApp {
         this.roomCleanup?.();
         this.roomCleanup = null;
         this.view = {...initialView, threadId: r.thread.id};
+        this.persistResumeState(false);
         this.onStateChanged(true);
         return;
       }

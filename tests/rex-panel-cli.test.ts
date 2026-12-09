@@ -16,8 +16,10 @@ test('standalone panel renders actual demo data and supports keyboard, tabs and 
  input('\x10');assert.equal(focus,1);input('q');assert.equal(close,1);
 });
 test('side panel responds to mouse tab, item and wheel events only in its own controller',()=>{
- const panel=new PanelController(createDemoPanelData('en'),{...DEFAULT_UI_CONFIG,symbolPreset:'unicode'},()=>{},()=>{},()=>{});
+ const tabs:string[]=[];
+ const panel=new PanelController(createDemoPanelData('en'),{...DEFAULT_UI_CONFIG,symbolPreset:'unicode'},()=>{},()=>{},()=>{},tab=>tabs.push(tab));
  const input=(s:string)=>{for(const e of new InputDecoder().feed(s))if(e.type!=='focus')panel.input(e,size)};
  input('\x1b[<0;10;2M');assert.equal(panel.tab,'routines');
  input('\x1b[<0;5;5M');assert.ok(panel.selectedId?.startsWith('routine:'));
+ assert.deepEqual(tabs,['routines']);
 });

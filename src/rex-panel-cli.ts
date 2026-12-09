@@ -1,9 +1,18 @@
 #!/usr/bin/env node
-import {spawn} from 'node:child_process';
+import {execFile,spawn} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {DotBackend} from './backend.js';
 import {discoverDot} from './cloud-auth.js';
 import {createDemoPanelData,EMPTY_PANEL_DATA,loadDotPanelData,type DotPanelData} from './cloud-panel.js';
+import {
+  clearBlockResumeState,
+  loadBlockResumeState,
+  markParentPanelClosed,
+  pruneOldResumeStates,
+  resolveResumeProgram,
+  RexResumeReporter,
+  saveBlockResumeState,
+} from './rex-resume.js';
 import {selectedDotUrl} from './settings.js';
 import {buildPanelRows,hitTestSidePanel,maxPanelScroll,panelListHeight,selectableRowIndices} from './side-panel.js';
 import {resolveTheme} from './theme.js';
@@ -20,10 +29,18 @@ export function renderStandalonePanelFrame(size:{columns:number;rows:number},dat
 }
 export class PanelController {
  tab:PanelTab;scroll=0;selectedId?:string;
- constructor(public data:DotPanelData,public config:UiConfig,private refresh:()=>void,private focusParent:()=>void,private close:()=>void){this.tab=config.panelTab;}
+ constructor(
+  public data:DotPanelData,
+  public config:UiConfig,
+  private refresh:()=>void,
+  private focusParent:()=>void,
+  private close:()=>void,
+  private onTabChange?:(tab:PanelTab)=>void,
+ ){this.tab=config.panelTab;}
  rows(){return buildPanelRows(this.tab,this.data,resolveTheme(this.config.theme,this.config.colorBlindMode),resolveSymbols(this.config.symbolPreset));}
  frame(size:{columns:number;rows:number}){return renderStandalonePanelFrame(size,this.data,{...this.config,panelTab:this.tab},this.scroll,this.selectedId)}
- private switchTab(step:number){this.tab=PANEL_TABS[(PANEL_TABS.indexOf(this.tab)+step+PANEL_TABS.length)%PANEL_TABS.length]!;this.scroll=0;this.selectedId=undefined;}
+ private setTab(next:PanelTab){if(this.tab===next)return;this.tab=next;this.scroll=0;this.selectedId=undefined;this.onTabChange?.(next);}
+ private switchTab(step:number){this.setTab(PANEL_TABS[(PANEL_TABS.indexOf(this.tab)+step+PANEL_TABS.length)%PANEL_TABS.length]!);}
  private move(step:number,height:number){
   const rows=this.rows(),indices=selectableRowIndices(rows);if(!indices.length)return;
   const current=indices.findIndex(i=>{const row=rows[i];return row?.type==='item'&&row.itemId===this.selectedId});
@@ -38,7 +55,7 @@ export class PanelController {
     if(e.kind==='wheel'){this.scroll=Math.max(0,Math.min(maxPanelScroll(this.rows().length,panelListHeight(height,!!this.selectedId)),this.scroll+(e.button==='up'?-3:3)));continue;}
     if(e.kind!=='press'||e.button!=='left')continue;
     const hit=hitTestSidePanel(e.col-1,e.row-1,{width,height,mode:'drawer',tab:this.tab,rows:this.rows(),scrollOffset:this.scroll,selectedId:this.selectedId});
-    if(hit.type==='tab'){this.tab=hit.tab;this.scroll=0;this.selectedId=undefined;}
+    if(hit.type==='tab')this.setTab(hit.tab);
     else if(hit.type==='item')this.selectedId=this.selectedId===hit.itemId?undefined:hit.itemId;
     else if(hit.type==='refresh')this.refresh();else if(hit.type==='close')this.focusParent();
    }return;
@@ -46,7 +63,7 @@ export class PanelController {
   if(event.type!=='key')return;
   if(event.ctrl&&['c','b'].includes(event.name)||event.name==='q'){this.close();return;}
   if(event.name==='escape'||event.ctrl&&event.name==='p'){this.focusParent();return;}
-  if(/^f[1-4]$/.test(event.name)){this.tab=PANEL_TABS[Number(event.name.slice(1))-1]!;this.scroll=0;this.selectedId=undefined;return;}
+  if(/^f[1-4]$/.test(event.name)){this.setTab(PANEL_TABS[Number(event.name.slice(1))-1]!);return;}
   if(event.name==='tab'){this.switchTab(event.shift?-1:1);return;}
   if(event.name==='left'||event.name==='right'){this.switchTab(event.name==='left'?-1:1);return;}
   if(event.name==='r'){this.refresh();return;}
@@ -58,13 +75,37 @@ export class PanelController {
   else if(event.name==='home')this.scroll=0;else if(event.name==='end')this.scroll=max;
  }
 }
-async function main(){
+export async function runPanelCli(){
+ const resumeReporter=new RexResumeReporter();
  const args=process.argv.slice(2);const demo=args.includes('--demo');const get=(name:string)=>{const i=args.indexOf(name);return i<0?undefined:args[i+1]};
- const parent=get('--parent-block');const language=get('--lang')==='zh'?'zh':'en';
+ const parent=get('--parent-block');const ownBlock=process.env.REX_BLOCK;const language=get('--lang')==='zh'?'zh':'en';
+ const resumeProgram=resolveResumeProgram();
+ pruneOldResumeStates();
  let backend=demo?null:new DotBackend();let backendStarted=false,closed=false,loading=false;
  let panel:PanelController;let timer:ReturnType<typeof setInterval>|undefined;
  const driver=new TerminalDriver(process.stdin,process.stdout,{mouse:true});
- const close=()=>{if(closed)return;closed=true;if(timer)clearInterval(timer);driver.stop();backend?.close();};
+ const persistPanelState=(tab:PanelTab)=>{
+  if(!ownBlock||!parent)return;
+  saveBlockResumeState({kind:'panel',blockId:ownBlock,parentBlockId:parent,tab,updatedAt:Date.now()});
+ };
+ const reportResume=()=>{resumeReporter.report([resumeProgram],process.cwd());};
+ const shutdown=(reason:'user'|'signal')=>{
+  if(closed)return;closed=true;
+  if(timer)clearInterval(timer);
+  process.off('SIGCONT',reportResume);
+  if(reason==='user'){
+   resumeReporter.clear();
+   clearBlockResumeState(ownBlock);
+   markParentPanelClosed(parent,ownBlock);
+  }
+  driver.stop();
+  try{backend?.close();}catch{/* Ignore close errors during shutdown. */}
+  if(reason==='user'&&ownBlock){
+   execFile('rex',['block','close',ownBlock],{timeout:2000},()=>process.exit(0));
+   return;
+  }
+  process.exit(0);
+ };
  const focus=()=>{if(!parent)return;const child=spawn('rex',['focus',parent],{stdio:'ignore'});child.on('error',()=>{});};
  let target:{primaryTboId:string|null;rootThreadId:string|null}|undefined;
  const refresh=()=>{if(loading||closed)return;loading=true;panel.data={...panel.data,loading:true,error:undefined};driver.requestRender();
@@ -74,8 +115,20 @@ async function main(){
     if(!target.primaryTboId)throw Error('Dot unavailable');panel.data=await loadDotPanelData(backend!,{dotId:target.primaryTboId,rootThreadId:target.rootThreadId});}
   }catch{panel.data={...EMPTY_PANEL_DATA,loading:false,error:'Panel unavailable · r to retry'};}finally{loading=false;if(!closed)driver.requestRender();}})();};
  let config:UiConfig;try{config=loadUiConfig()}catch{config={...DEFAULT_UI_CONFIG}};
- panel=new PanelController({...EMPTY_PANEL_DATA,loading:true},config,refresh,focus,close);
+ const saved=loadBlockResumeState(ownBlock);
+ if(saved?.kind==='panel'&&saved.tab)config={...config,panelTab:saved.tab};
+ panel=new PanelController({...EMPTY_PANEL_DATA,loading:true},config,refresh,focus,()=>shutdown('user'),tab=>persistPanelState(tab));
+ persistPanelState(panel.tab);
  driver.start({render:size=>panel.frame(size),onInput:event=>{panel.input(event,driver.size());driver.requestRender(true)}});
+ reportResume();
+ process.on('SIGCONT',reportResume);
+ process.once('SIGINT',()=>shutdown('user'));
+ process.once('SIGTERM',()=>shutdown('signal'));
+ process.once('SIGHUP',()=>shutdown('signal'));
+ if(process.stdin.isTTY){
+  process.stdin.once('end',()=>shutdown('signal'));
+  process.stdin.once('close',()=>shutdown('signal'));
+ }
  refresh();timer=setInterval(refresh,120_000);
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)void main();
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)void runPanelCli();

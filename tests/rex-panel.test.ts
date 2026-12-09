@@ -24,3 +24,84 @@ test('uncertain creation never retries or closes an unverified pane',async()=>{
  const f=fixture();let attempts=0;const m=new RexPanelManager({parentBlock:parent,runner:async args=>{if(args[0]==='split'){attempts++;throw Error('timeout')}return f.runner(args)}});
  assert.match((await m.open()).reason!,/unknown/);assert.match((await m.open()).reason!,/unknown/);await m.close();assert.equal(attempts,1);assert.equal(f.calls.some(c=>c[1]==='close'),false);
 });
+test('reattaches to exact saved Dot-Panel block after reload without duplicating split',async()=>{
+ const calls:string[][]=[];let panelExists=true;const changes:(string|undefined)[]=[];
+ const runner=async(args:string[])=>{
+  calls.push(args);
+  if(args[0]==='block'&&args[1]==='inspect'){
+   if(args[2]===parent)return JSON.stringify({session_id:'session:demo',block:{block_id:parent,window_id:'window:demo',label:'shell'}});
+   if(args[2]===child&&panelExists)return JSON.stringify({session_id:'session:demo',block:{block_id:child,window_id:'window:demo',label:'Dot-Panel'}});
+   throw Error('not found');
+  }
+  if(args[0]==='block'&&args[1]==='call'&&args[6]==='process'){
+   return JSON.stringify({foreground:{pid:123,name:'node',script:'/Users/demo/.local/bin/openai-dot'}});
+  }
+  if(args[0]==='block'&&args[1]==='ls')return JSON.stringify({blocks:panelExists?[{block_id:child}]:[]});
+  if(args[0]==='block'&&args[1]==='close'){panelExists=false;return '{}';}
+  return '{}';
+ };
+ const m=new RexPanelManager({parentBlock:parent,initialPanelBlock:child,runner,onPaneChange:id=>changes.push(id),reattachPollMs:5,reattachTimeoutMs:30});
+ const res=await m.open();
+ assert.equal(res.opened,true);assert.equal(res.reattached,true);
+ assert.equal(m.paneId,child);assert.deepEqual(changes,[child]);
+ assert.equal(calls.filter(c=>c[0]==='split').length,0);
+ assert.equal(await m.focus(),true);
+ await m.close();assert.equal(m.isOpen,false);assert.deepEqual(changes,[child,undefined]);
+});
+test('waits briefly while restored panel boots from shell then reattaches',async()=>{
+ let processCalls=0;
+ const runner=async(args:string[])=>{
+  if(args[0]==='block'&&args[1]==='inspect'){
+   return JSON.stringify({session_id:'session:demo',block:{block_id:args[2],window_id:'window:demo',label:args[2]===child?'Dot-Panel':'shell'}});
+  }
+  if(args[0]==='block'&&args[1]==='call'&&args[6]==='process'){
+   processCalls++;
+   if(processCalls<2)return JSON.stringify({foreground:{pid:10,name:'zsh',argv0:'-zsh'}});
+   return JSON.stringify({foreground:{pid:11,name:'node',script:'/Users/demo/.local/bin/openai-dot'}});
+  }
+  return '{}';
+ };
+ const m=new RexPanelManager({parentBlock:parent,initialPanelBlock:child,runner,reattachPollMs:5,reattachTimeoutMs:200});
+ const res=await m.open();
+ assert.equal(res.opened,true);assert.equal(res.reattached,true);assert.equal(processCalls,2);
+});
+test('replaces saved Dot-Panel block that fell back to an idle shell after reload',async()=>{
+ const replaced='block:00000000-0000-0000-0000-000000000003';
+ const calls:string[][]=[];
+ const runner=async(args:string[])=>{
+  calls.push(args);
+  if(args[0]==='block'&&args[1]==='inspect'){
+   return JSON.stringify({session_id:'session:demo',block:{block_id:args[2],window_id:'window:demo',label:args[2]===child?'Dot-Panel':'shell'}});
+  }
+  if(args[0]==='block'&&args[1]==='call'&&args[6]==='process'){
+   return JSON.stringify({foreground:{pid:10,name:'zsh',argv0:'-zsh'}});
+  }
+  if(args[0]==='split')return JSON.stringify({block_ids:[replaced]});
+  return '{}';
+ };
+ const m=new RexPanelManager({parentBlock:parent,initialPanelBlock:child,runner,projectDir:'/tmp/demo',reattachPollMs:5,reattachTimeoutMs:15});
+ const res=await m.open();
+ assert.equal(res.opened,true);assert.equal(res.reattached,undefined);
+ assert.equal(m.paneId,replaced);
+ assert.ok(calls.some(c=>c.join(' ')==='block close '+child));
+ assert.equal(calls.filter(c=>c[0]==='split').length,1);
+});
+test('never adopts or closes saved block if user started another program in it',async()=>{
+ const replacement='block:00000000-0000-0000-0000-000000000004';
+ const calls:string[][]=[];
+ const runner=async(args:string[])=>{
+  calls.push(args);
+  if(args[0]==='block'&&args[1]==='inspect'){
+   return JSON.stringify({session_id:'session:demo',block:{block_id:args[2],window_id:'window:demo',label:args[2]===child?'Dot-Panel':'shell'}});
+  }
+  if(args[0]==='block'&&args[1]==='call'&&args[6]==='process'){
+   return JSON.stringify({foreground:{pid:99,name:'vim',argv0:'vim'}});
+  }
+  if(args[0]==='split')return JSON.stringify({block_ids:[replacement]});
+  return '{}';
+ };
+ const m=new RexPanelManager({parentBlock:parent,initialPanelBlock:child,runner,projectDir:'/tmp/demo',reattachPollMs:5,reattachTimeoutMs:20});
+ const res=await m.open();
+ assert.equal(res.opened,true);assert.equal(m.paneId,replacement);
+ assert.equal(calls.some(c=>c.join(' ')==='block close '+child),false);
+});

@@ -15,7 +15,15 @@ class OpenaiDot < Formula
     bin.install_symlink libexec/"dot" => "openai-dot"
   end
 
+  def caveats
+    <<~EOS
+      To enable automatic Rex server reload recovery (chat + side panel), run:
+        openai-dot --setup-rex-resume
+    EOS
+  end
+
   test do
     assert_match "openai-dot", shell_output("#{bin}/openai-dot --help")
+    assert_match "resume.trust.openai_dot", shell_output("#{bin}/openai-dot --rex-resume-rule")
   end
 end

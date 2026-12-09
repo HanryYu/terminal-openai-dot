@@ -113,6 +113,8 @@ openai-dot --dot 'https://chatgpt.com/dots/YOUR_FULL_DOT_ID'
 
 在 Rex 启动时会验证当前窗格，并创建原生分屏：左侧对话占 2/3，右侧工作区占 1/3。右侧独立进程默认同时支持键盘和鼠标点击、滚轮。对话区按 `Ctrl+P` 或 `Tab` 聚焦右侧；右侧用 `Tab`/`Shift+Tab`、左右键或 `F1`–`F4` 切换标签，上下键选择，`Enter` 展开/收起详情，`r` 刷新。`Esc` 或 `Ctrl+P` 返回对话；在对话区按 `Ctrl+B` 开关右窗格，在右侧按 `q` 或 `Ctrl+C` 只关闭右窗格。退出对话会清理它自己创建的右窗格。
 
+主对话窗格与右侧原生工作区窗格均已接入 [Rex Program Resume 协议（OSC 7577）](https://www.superlogical.com/rex/docs/build/program-resume)：当 Rex 服务器重启或重载时，两侧窗格都会自动恢复，主窗格会自动重新接管原右侧面板（不重复分屏），并保留当前线程与侧边栏标签。运行 `./install.sh` 检测到 Rex 时会自动写入 `~/.config/rex/init.lua` 并重载配置（如需跳过可设置 `OPENAI_DOT_SKIP_REX_CONFIG=1`）；通过 Homebrew 或源码安装时可直接执行 `openai-dot --setup-rex-resume` 自动配置（或用 `openai-dot --rex-resume-rule` 查看规则）。
+
 其他终端使用键盘操作内嵌工作区；在 Rex 中也可通过 `--no-rex-panel` 选用此模式。全局鼠标切换已移除，只有独立 Rex 右窗格启用鼠标报告。
 
 ## 边界与参考
